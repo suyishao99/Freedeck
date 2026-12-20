@@ -4,7 +4,7 @@
 
 ## 生成本地测试包
 
-把本目录的 `patch_n03.py`、`patch_scan.py`、`patch_shortcut.py` 放在同一个目录，用 Python 3.10+ 运行：
+保留本目录内的 Python 脚本和 catalog_cache.json.gz，用 Python 3.10+ 运行：
 
 ```sh
 python3 patch_n03.py NewFreedeck.v.0.3.zip NewFreedeck.zip
@@ -20,3 +20,7 @@ python3 patch_n03.py NewFreedeck.v.0.3.zip NewFreedeck.zip
 - 用包含多个候选的样例确认不选安装器、不会乱猜。
 - 导入后等 Steam 游戏库刷新，再验证入口可见、没有重复、能通过正确的兼容层启动。
 - 本补丁不恢复原目录服务器，也不替换现有下载流程。没有运行实际游戏或在物理 Steam Deck 上测试。
+
+## 内置离线目录
+
+新生成的安装包自带由旧版 FreeDeck 目录转换的 4,136 条搜索记录（其中 2,497 条 PC）。当设备没有可用缓存时，NewFreedeck 启动自动读取内置目录，原缓存不被覆盖，也不用手动复制 JSON。内置目录仅有游戏名、平台和分类等元数据，不包括下载地址、提取码或启动路径。正常缓存仍优先；平台推荐页可能继续使用原有网络接口。

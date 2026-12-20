@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 OFFICIAL_SHA256 = "b33bc4c9170b1758c9ffbbced41650811f769934e0740885a41384d36b35756e"
 MAIN = "NewFreedeck/main.py"
@@ -24,7 +24,8 @@ def sha256(path: Path) -> str:
     return result.hexdigest()
 
 
-def write_copy(source: Path, destination: Path, transforms, expected_sha: str) -> None:
+def write_copy(source: Path, destination: Path, transforms, expected_sha: str, additions=None) -> None:
+    additions = additions or {}
     if os.path.lexists(destination):
         raise FileExistsError("输出文件已存在；不会覆盖")
     with source.open("rb") as original:
@@ -36,7 +37,7 @@ def write_copy(source: Path, destination: Path, transforms, expected_sha: str) -
         original.seek(0)
         with ZipFile(original, "r") as incoming:
             names = incoming.namelist()
-            if len(names) != len(set(names)) or not set(transforms).issubset(names):
+            if len(names) != len(set(names)) or not set(transforms).issubset(names) or set(additions).intersection(names):
                 raise ValueError("安装包文件结构与预期不符")
             changes = {}
             for name, transform in transforms.items():
@@ -60,13 +61,18 @@ def write_copy(source: Path, destination: Path, transforms, expected_sha: str) -
                             else:
                                 with incoming.open(entry) as src, outgoing.open(cloned, "w") as dst:
                                     shutil.copyfileobj(src, dst, 1024 * 1024)
+                        for name, payload in additions.items():
+                            info = ZipInfo(name)
+                            info.create_system = 3
+                            info.external_attr = 0o100644 << 16
+                            outgoing.writestr(info, payload, compress_type=ZIP_DEFLATED)
                     staged.flush()
                     os.fsync(staged.fileno())
                 with ZipFile(staged_path) as checked:
-                    if checked.namelist() != names or checked.testzip() is not None:
+                    if checked.namelist() != names + list(additions) or checked.testzip() is not None:
                         raise ValueError("输出压缩包完整性校验失败")
-                    for name in changes:
-                        if checked.read(name) != changes[name]:
+                    for name, payload in {**changes, **additions}.items():
+                        if checked.read(name) != payload:
                             raise ValueError(f"重新读取补丁文件失败：{name}")
                 # Atomically publish a complete file; cannot overwrite any existing path.
                 os.link(staged_path, destination)
@@ -75,6 +81,7 @@ def write_copy(source: Path, destination: Path, transforms, expected_sha: str) -
 
 
 def main() -> None:
+    from patch_catalog import CATALOG_ENTRY, catalog_bytes, patch_catalog
     from patch_scan import patch_main
     from patch_shortcut import REL_PATH, patch_dist
 
@@ -86,7 +93,7 @@ def main() -> None:
     if not name.startswith("NewFreedeck/"):
         name = "NewFreedeck/" + name
     try:
-        write_copy(args.original, args.output, {MAIN: patch_main, name: patch_dist}, OFFICIAL_SHA256)
+        write_copy(args.original, args.output, {MAIN: lambda data: patch_catalog(patch_main(data)), name: patch_dist}, OFFICIAL_SHA256, {CATALOG_ENTRY: catalog_bytes()})
     except (OSError, RuntimeError, ValueError, SyntaxError, BadZipFile) as error:
         parser.exit(2, f"未生成补丁包：{error}\n")
     print(f"已生成：{args.output}\nSHA-256: {sha256(args.output)}")
