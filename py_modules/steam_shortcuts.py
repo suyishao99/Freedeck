@@ -72,28 +72,24 @@ def _detect_active_user(steam_root: str) -> str:
                     if not account_id or account_id == "0":
                         continue
                     candidate = os.path.join(userdata_root, account_id)
-                    if os.path.isdir(candidate):
+                    if os.path.isdir(os.path.join(candidate, "config")):
                         return account_id
     except Exception as exc:
         config.logger.warning("Steam loginusers parse failed: %s", exc)
 
-    # Fallback: latest mtime numeric user dir, excluding user 0.
+    # Fallback: do not write to an arbitrary account on multi-user devices.
     candidates = []
     try:
         for name in os.listdir(userdata_root):
             if not name.isdigit() or name == "0":
                 continue
             full = os.path.join(userdata_root, name)
-            if not os.path.isdir(full):
-                continue
-            candidates.append((name, os.path.getmtime(full)))
+            if os.path.isdir(os.path.join(full, "config")):
+                candidates.append(name)
     except Exception:
         return ""
 
-    if not candidates:
-        return ""
-    candidates.sort(key=lambda item: item[1], reverse=True)
-    return str(candidates[0][0])
+    return candidates[0] if len(candidates) == 1 else ""
 
 
 def _shortcuts_path(steam_root: str, user_id: str) -> str:
@@ -108,7 +104,7 @@ def _grid_dir(steam_root: str, user_id: str) -> str:
     return os.path.join(steam_root, "userdata", user_id, "config", "grid")
 
 
-def _load_shortcuts_vdf(path: str) -> Dict[str, Any]:
+def _load_shortcuts_vdf(path: str, *, for_write: bool = False) -> Dict[str, Any]:
     if vdf is None:
         return {"shortcuts": {}}
     if not os.path.isfile(path):
@@ -117,17 +113,20 @@ def _load_shortcuts_vdf(path: str) -> Dict[str, Any]:
     try:
         with open(path, "rb") as fp:
             raw = fp.read()
-        if not raw:
+        if not raw and not for_write:
             return {"shortcuts": {}}
         payload = vdf.binary_loads(raw)
+        if for_write and (not isinstance(payload, dict) or not isinstance(payload.get("shortcuts"), dict)):
+            raise ValueError("invalid shortcuts.vdf data")
     except Exception as exc:
+        if for_write:
+            raise
         config.logger.warning("Load shortcuts.vdf failed: %s", exc)
         return {"shortcuts": {}}
 
     if not isinstance(payload, dict):
         return {"shortcuts": {}}
-    shortcuts = payload.get("shortcuts")
-    if not isinstance(shortcuts, dict):
+    if not isinstance(payload.get("shortcuts"), dict):
         payload["shortcuts"] = {}
     return payload
 
@@ -193,10 +192,13 @@ def _upsert_shortcut_sync(
 
     user_id = _detect_active_user(steam_root)
     if not user_id:
-        return {"ok": False, "message": "未找到已登录 Steam 用户"}
+        return {"ok": False, "message": "无法确定 Steam 当前账号，请先登录要导入的账号"}
 
     shortcuts_file = _shortcuts_path(steam_root, user_id)
-    payload = _load_shortcuts_vdf(shortcuts_file)
+    try:
+        payload = _load_shortcuts_vdf(shortcuts_file, for_write=True)
+    except Exception as exc:
+        return {"ok": False, "message": f"读取 shortcuts.vdf 失败，原快捷方式未改动: {exc}"}
     shortcuts = payload.setdefault("shortcuts", {})
     if not isinstance(shortcuts, dict):
         shortcuts = {}
